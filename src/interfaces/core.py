@@ -256,11 +256,14 @@ class CurveManager(ABC):
         pass
 
     @abstractmethod
-    async def get_pool_state(self, pool_address: Pubkey) -> dict[str, Any]:
+    async def get_pool_state(
+        self, pool_address: Pubkey, commitment: str | None = None
+    ) -> dict[str, Any]:
         """Get the current state of a trading pool/curve.
 
         Args:
             pool_address: Address of the pool/curve
+            commitment: Optional commitment override (e.g. "processed", "confirmed")
 
         Returns:
             Dictionary containing pool state data

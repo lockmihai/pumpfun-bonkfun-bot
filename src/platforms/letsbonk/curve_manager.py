@@ -40,17 +40,22 @@ class LetsBonkCurveManager(CurveManager):
         """Get the platform this manager serves."""
         return Platform.LETS_BONK
 
-    async def get_pool_state(self, pool_address: Pubkey) -> dict[str, Any]:
+    async def get_pool_state(
+        self, pool_address: Pubkey, commitment: str | None = None
+    ) -> dict[str, Any]:
         """Get the current state of a LetsBonk pool.
 
         Args:
             pool_address: Address of the pool state account
+            commitment: Optional commitment override (e.g. "processed", "confirmed")
 
         Returns:
             Dictionary containing pool state data
         """
         try:
-            account = await self.client.get_account_info(pool_address)
+            account = await self.client.get_account_info(
+                pool_address, commitment=commitment
+            )
             if not account.data:
                 raise ValueError(f"No data in pool state account {pool_address}")
 
