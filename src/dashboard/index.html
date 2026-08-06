@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solana Copy-Trading Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #0a0c10;
+            --bg-card: rgba(18, 22, 31, 0.75);
+            --bg-card-border: rgba(255, 255, 255, 0.08);
+            --primary-sol: #14F195;
+            --primary-purple: #9945FF;
+            --text-main: #f0f3f8;
+            --text-muted: #8b949e;
+            --danger: #ff4757;
+            --warning: #ffa502;
+            --success: #2ed573;
+            --radius-lg: 16px;
+            --radius-md: 10px;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--bg-dark);
+            background-image: 
+                radial-gradient(at 0% 0%, rgba(153, 69, 255, 0.12) 0px, transparent 50%),
+                radial-gradient(at 100% 100%, rgba(20, 241, 149, 0.1) 0px, transparent 50%);
+            background-attachment: fixed;
+            color: var(--text-main);
+            min-height: 100vh;
+            padding: 24px;
+        }
+
+        .container {
+            max-width: 1350px;
+            margin: 0 auto;
+        }
+
+        /* Header */
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 28px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--bg-card-border);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .brand-logo {
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, var(--primary-purple), var(--primary-sol));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 20px;
+            color: #000;
+            box-shadow: 0 0 20px rgba(20, 241, 149, 0.3);
+        }
+
+        .brand-title h1 {
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+        }
+
+        .brand-title p {
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .status-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--bg-card);
+            border: 1px solid var(--bg-card-border);
+            padding: 8px 16px;
+            border-radius: 30px;
+            font-size: 13px;
+            font-weight: 500;
+        }
+
+        .status-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background-color: var(--success);
+            box-shadow: 0 0 10px var(--success);
+        }
+
+        .status-dot.disconnected {
+            background-color: var(--danger);
+            box-shadow: 0 0 10px var(--danger);
+        }
+
+        /* Buttons */
+        .btn {
+            padding: 10px 18px;
+            border-radius: var(--radius-md);
+            border: none;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--primary-sol), #0ecb79);
+            color: #000;
+            box-shadow: 0 4px 15px rgba(20, 241, 149, 0.25);
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 20px rgba(20, 241, 149, 0.4);
+        }
+
+        .btn-danger {
+            background: rgba(255, 71, 87, 0.15);
+            border: 1px solid rgba(255, 71, 87, 0.3);
+            color: var(--danger);
+        }
+
+        .btn-danger:hover {
+            background: rgba(255, 71, 87, 0.25);
+            border-color: var(--danger);
+        }
+
+        .btn-sm {
+            padding: 6px 12px;
+            font-size: 12px;
+            border-radius: 6px;
+        }
+
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid var(--bg-card-border);
+            color: var(--text-main);
+        }
+
+        .btn-secondary:hover {
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        /* Summary Cards */
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 18px;
+            margin-bottom: 28px;
+        }
+
+        .stat-card {
+            background: var(--bg-card);
+            border: 1px solid var(--bg-card-border);
+            backdrop-filter: blur(12px);
+            padding: 20px;
+            border-radius: var(--radius-lg);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stat-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 4px;
+            height: 100%;
+            background: var(--primary-purple);
+        }
+
+        .stat-card.sol::before {
+            background: var(--primary-sol);
+        }
+
+        .stat-label {
+            font-size: 13px;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+        }
+
+        .stat-value {
+            font-size: 26px;
+            font-weight: 700;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* Layout Main */
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+        }
+
+        @media (max-width: 1024px) {
+            .main-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .panel {
+            background: var(--bg-card);
+            border: 1px solid var(--bg-card-border);
+            backdrop-filter: blur(12px);
+            border-radius: var(--radius-lg);
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .panel-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .panel-title {
+            font-size: 17px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* Wallets List */
+        .wallet-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            max-height: 480px;
+            overflow-y: auto;
+        }
+
+        .wallet-card {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            border-radius: var(--radius-md);
+            padding: 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: border-color 0.2s ease;
+        }
+
+        .wallet-card:hover {
+            border-color: rgba(255, 255, 255, 0.15);
+        }
+
+        .wallet-info {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .wallet-address {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--primary-sol);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .wallet-meta {
+            font-size: 12px;
+            color: var(--text-muted);
+            display: flex;
+            gap: 16px;
+        }
+
+        .badge {
+            font-size: 11px;
+            font-weight: 600;
+            padding: 3px 8px;
+            border-radius: 20px;
+            text-transform: uppercase;
+        }
+
+        .badge-active {
+            background: rgba(46, 213, 115, 0.15);
+            color: var(--success);
+            border: 1px solid rgba(46, 213, 115, 0.3);
+        }
+
+        .badge-paused {
+            background: rgba(255, 165, 0, 0.15);
+            color: var(--warning);
+            border: 1px solid rgba(255, 165, 0, 0.3);
+        }
+
+        .wallet-controls {
+            display: flex;
+            gap: 8px;
+        }
+
+        /* Log Stream */
+        .log-container {
+            background: #06080b;
+            border: 1px solid var(--bg-card-border);
+            border-radius: var(--radius-md);
+            padding: 14px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            height: 480px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .log-entry {
+            padding: 8px 12px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.02);
+            border-left: 3px solid var(--text-muted);
+            line-height: 1.5;
+            word-break: break-all;
+        }
+
+        .log-entry.buy {
+            border-left-color: var(--primary-sol);
+            background: rgba(20, 241, 149, 0.05);
+        }
+
+        .log-entry.sell {
+            border-left-color: var(--danger);
+            background: rgba(255, 71, 87, 0.05);
+        }
+
+        .log-entry.system {
+            border-left-color: var(--primary-purple);
+            background: rgba(153, 69, 255, 0.05);
+        }
+
+        .log-timestamp {
+            color: var(--text-muted);
+            margin-right: 8px;
+
+        }
+
+        /* Modal */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(8px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            opacity: 0;
+            pointer-events: none;
+            transition: all 0.2s ease;
+        }
+
+        .modal-overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .modal {
+            background: #12161f;
+            border: 1px solid var(--bg-card-border);
+            border-radius: var(--radius-lg);
+            width: 460px;
+            max-width: 90%;
+            padding: 28px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+        }
+
+        .modal-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 20px;
+        }
+
+        .form-group {
+            margin-bottom: 18px;
+        }
+
+        .form-label {
+            display: block;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+            text-transform: uppercase;
+        }
+
+        .form-input {
+            width: 100%;
+            padding: 12px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--bg-card-border);
+            border-radius: var(--radius-md);
+            color: var(--text-main);
+            font-family: inherit;
+            font-size: 14px;
+        }
+
+        .form-input:focus {
+            outline: none;
+            border-color: var(--primary-sol);
+        }
+
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 12px;
+            margin-top: 24px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header>
+            <div class="brand">
+                <div class="brand-logo">SOL</div>
+                <div class="brand-title">
+                    <h1>Pump.fun Copy-Trader</h1>
+                    <p>Multi-Wallet Real-Time Execution Manager</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <div class="status-badge">
+                    <div id="statusDot" class="status-dot"></div>
+                    <span id="statusText">Connecting...</span>
+                </div>
+                <button class="btn btn-primary" onclick="openAddModal()">+ Watch New Wallet</button>
+                <button class="btn btn-danger" onclick="triggerShutdown()">Stop & Sell All</button>
+            </div>
+        </header>
+
+        <!-- Summary Cards -->
+        <div class="summary-grid">
+            <div class="stat-card">
+                <div class="stat-label">Watched Target Wallets</div>
+                <div id="statWallets" class="stat-value">0</div>
+            </div>
+            <div class="stat-card sol">
+                <div class="stat-label">Active Copy Positions</div>
+                <div id="statPositions" class="stat-value">0</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Total Trades Detected</div>
+                <div id="statTrades" class="stat-value">0</div>
+            </div>
+        </div>
+
+        <!-- Main Content Layout -->
+        <div class="main-grid">
+            <!-- Target Wallets Panel -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <span>🎯</span> Monitored Target Wallets
+                    </div>
+                    <button class="btn btn-sm btn-secondary" onclick="fetchWallets()">Refresh</button>
+                </div>
+                <div id="walletList" class="wallet-list">
+                    <!-- Dynamic Wallet Items rendered here -->
+                </div>
+            </div>
+
+            <!-- Live Event Activity Log Stream -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <span>⚡</span> Live Copy-Trading Activity Feed
+                    </div>
+                    <button class="btn btn-sm btn-secondary" onclick="clearLogs()">Clear</button>
+                </div>
+                <div id="logContainer" class="log-container">
+                    <div class="log-entry system">
+                        <span class="log-timestamp">[INIT]</span> Dashboard initialized. Connected to Copy Trading WebSocket feed.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for Adding Target Wallet -->
+    <div id="addModal" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-title">Watch New Target Wallet</div>
+            <form id="addWalletForm" onsubmit="submitAddWallet(event)">
+                <div class="form-group">
+                    <label class="form-label">Solana Wallet Address</label>
+                    <input type="text" id="inputAddress" class="form-input" placeholder="e.g. 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Custom Label / Alias</label>
+                    <input type="text" id="inputLabel" class="form-input" placeholder="e.g. Alpha Trader 1">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Buy Amount (SOL per trade)</label>
+                    <input type="number" step="0.001" id="inputBuyAmount" class="form-input" value="0.02" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Max Active Positions</label>
+                    <input type="number" id="inputMaxPositions" class="form-input" value="5" required>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeAddModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Start Copying</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        let ws;
+        let tradeCount = 0;
+
+        function connectWebSocket() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+            
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                document.getElementById('statusDot').classList.remove('disconnected');
+                document.getElementById('statusText').innerText = 'Connected (Live)';
+                addLog('system', 'WebSocket live connection established.');
+                fetchWallets();
+            };
+
+            ws.onclose = () => {
+                document.getElementById('statusDot').classList.add('disconnected');
+                document.getElementById('statusText').innerText = 'Disconnected (Reconnecting...)';
+                setTimeout(connectWebSocket, 3000);
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'trade_event') {
+                        tradeCount++;
+                        document.getElementById('statTrades').innerText = tradeCount;
+                        const logType = data.is_buy ? 'buy' : 'sell';
+                        const action = data.is_buy ? 'BUY' : 'SELL';
+                        addLog(logType, `[${action}] Target ${data.target_address.slice(0,6)}... traded mint ${data.mint.slice(0,8)}... (${data.sol_amount.toFixed(4)} SOL)`);
+                        fetchWallets();
+                    } else if (data.type === 'wallet_update') {
+                        fetchWallets();
+                    } else if (data.type === 'log') {
+                        addLog(data.level || 'system', data.message);
+                    }
+                } catch(e) {
+                    console.error('Error parsing WS message:', e);
+                }
+            };
+        }
+
+        async function fetchWallets() {
+            try {
+                const res = await fetch('/api/wallets');
+                const data = await res.json();
+                renderWallets(data.wallets || []);
+                
+                const posRes = await fetch('/api/positions');
+                const posData = await posRes.json();
+                document.getElementById('statPositions').innerText = (posData.positions || []).length;
+            } catch (e) {
+                console.error('Failed fetching wallets:', e);
+            }
+        }
+
+        function renderWallets(wallets) {
+            const container = document.getElementById('walletList');
+            document.getElementById('statWallets').innerText = wallets.length;
+
+            if (wallets.length === 0) {
+                container.innerHTML = `<div style="text-align: center; color: var(--text-muted); padding: 20px;">No target wallets monitored. Click "+ Watch New Wallet" to add one.</div>`;
+                return;
+            }
+
+            container.innerHTML = wallets.map(w => `
+                <div class="wallet-card">
+                    <div class="wallet-info">
+                        <div class="wallet-address">
+                            <span>${w.address.slice(0, 8)}...${w.address.slice(-6)}</span>
+                            <span class="badge ${w.enabled ? 'badge-active' : 'badge-paused'}">${w.enabled ? 'Active' : 'Paused'}</span>
+                        </div>
+                        <div class="wallet-meta">
+                            <span>Label: ${w.label || 'Unlabeled'}</span>
+                            <span>Buy Amt: ${w.buy_amount_sol} SOL</span>
+                            <span>Max Pos: ${w.max_positions}</span>
+                        </div>
+                    </div>
+                    <div class="wallet-controls">
+                        ${w.enabled 
+                            ? `<button class="btn btn-sm btn-secondary" onclick="pauseWallet('${w.address}')">Pause</button>`
+                            : `<button class="btn btn-sm btn-primary" onclick="resumeWallet('${w.address}')">Resume</button>`
+                        }
+                        <button class="btn btn-sm btn-danger" onclick="removeWallet('${w.address}')">Stop</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function submitAddWallet(e) {
+            e.preventDefault();
+            const address = document.getElementById('inputAddress').value.trim();
+            const label = document.getElementById('inputLabel').value.trim();
+            const buy_amount_sol = parseFloat(document.getElementById('inputBuyAmount').value);
+            const max_positions = parseInt(document.getElementById('inputMaxPositions').value);
+
+            try {
+                const res = await fetch('/api/wallets', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ address, label, buy_amount_sol, max_positions, enabled: true, copy_sells: true })
+                });
+                if (res.ok) {
+                    addLog('system', `Successfully started watching wallet ${address.slice(0,8)}...`);
+                    closeAddModal();
+                    fetchWallets();
+                }
+            } catch (err) {
+                alert('Error adding wallet: ' + err);
+            }
+        }
+
+        async function pauseWallet(address) {
+            await fetch(`/api/wallets/${address}/pause`, { method: 'POST' });
+            addLog('system', `Paused copy-trading for wallet ${address.slice(0,8)}...`);
+            fetchWallets();
+        }
+
+        async function resumeWallet(address) {
+            await fetch(`/api/wallets/${address}/resume`, { method: 'POST' });
+            addLog('system', `Resumed copy-trading for wallet ${address.slice(0,8)}...`);
+            fetchWallets();
+        }
+
+        async function removeWallet(address) {
+            if (confirm(`Stop watching and remove wallet ${address}?`)) {
+                await fetch(`/api/wallets/${address}`, { method: 'DELETE' });
+                addLog('system', `Removed target wallet ${address.slice(0,8)}...`);
+                fetchWallets();
+            }
+        }
+
+        async function triggerShutdown() {
+            if (confirm("WARNING: Are you sure you want to stop copy trading, sell all held tokens, and close token accounts?")) {
+                addLog('system', '[SHUTDOWN] Emergency shutdown triggered. Selling all holdings...');
+                await fetch('/api/shutdown', { method: 'POST' });
+                fetchWallets();
+            }
+        }
+
+        function addLog(type, message) {
+            const container = document.getElementById('logContainer');
+            const now = new Date().toLocaleTimeString();
+            const div = document.createElement('div');
+            div.className = `log-entry ${type}`;
+            div.innerHTML = `<span class="log-timestamp">[${now}]</span> ${message}`;
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function clearLogs() {
+            document.getElementById('logContainer').innerHTML = '';
+        }
+
+        function openAddModal() {
+            document.getElementById('addModal').classList.add('active');
+        }
+
+        function closeAddModal() {
+            document.getElementById('addModal').classList.remove('active');
+        }
+
+        // Initialize
+        connectWebSocket();
+    </script>
+</body>
+</html>

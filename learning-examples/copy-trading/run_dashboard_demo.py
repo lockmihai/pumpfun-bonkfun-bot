@@ -1,0 +1,134 @@
+"""
+Runs the Solana Copy-Trading Web Dashboard and Simulator.
+
+Launches the multi-wallet copy trading simulator and hosts the web UI at http://localhost:8080
+for monitoring real-time activity and dynamically adding/pausing/resuming/removing watched wallets.
+"""
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import websockets
+from dotenv import load_dotenv
+
+# Ensure learning-examples/copy-trading/ directory is on sys.path for sibling imports
+sys.path.insert(0, str(Path(__file__).parent))
+
+# pyrefly: ignore [missing-import]
+from simulate_copy_trading import (
+    RECONNECT_DELAY,
+    WEBSOCKET_MAX_MESSAGE_BYTES,
+    SimulatedCopyTradingManager,
+    TargetWalletConfig,
+)
+
+from dashboard.server import DashboardServer
+
+load_dotenv()
+
+WSS_ENDPOINT = os.environ.get("SOLANA_NODE_WSS_ENDPOINT")
+
+
+class WebSimulatedCopyTradingManager(SimulatedCopyTradingManager):
+    """Subclass of SimulatedCopyTradingManager that broadcasts trade events to Web Dashboard."""
+
+    def __init__(self, wss_endpoint: str) -> None:
+        super().__init__(wss_endpoint)
+        self.dashboard_server: DashboardServer | None = None
+
+    async def handle_simulated_trade(
+        self,
+        target_address: str,
+        wallet_cfg: TargetWalletConfig,
+        signature: str,
+        event: dict[str, Any],
+    ) -> None:
+        """Process simulated trade and broadcast to Dashboard WebSocket."""
+        await super().handle_simulated_trade(
+            target_address, wallet_cfg, signature, event
+        )
+
+        if self.dashboard_server:
+            await self.dashboard_server.broadcast(
+                {
+                    "type": "trade_event",
+                    "target_address": target_address,
+                    "mint": event["mint"],
+                    "is_buy": event["is_buy"],
+                    "sol_amount": event["sol_amount"] / 1_000_000_000,
+                    "signature": signature,
+                }
+            )
+
+
+async def main() -> None:
+    if not WSS_ENDPOINT:
+        print("Error: SOLANA_NODE_WSS_ENDPOINT environment variable not set")
+        sys.exit(1)
+
+    print("=" * 70)
+    print("🚀 Starting Solana Copy-Trading Bot & Web Dashboard")
+    print(f"   WSS Host: {urlsplit(WSS_ENDPOINT).hostname or '<unset>'}")
+    print("   Web Dashboard: http://localhost:8080")
+    print("=" * 70)
+
+    manager = WebSimulatedCopyTradingManager(WSS_ENDPOINT)
+
+    # Add initial demo target wallet
+    manager.add_wallet(
+        TargetWalletConfig(
+            address="6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+            label="Alpha-Trader-1",
+            buy_amount_sol=0.02,
+        )
+    )
+
+    server = DashboardServer(
+        manager=manager,
+        host="0.0.0.0",
+        port=8080,  # noqa: S104
+    )
+    manager.dashboard_server = server
+
+    await server.start()
+
+    try:
+        while True:
+            try:
+                async with websockets.connect(
+                    WSS_ENDPOINT, max_size=WEBSOCKET_MAX_MESSAGE_BYTES
+                ) as websocket:
+                    manager.websocket = websocket
+                    print(
+                        "\n[WSS] Connected to Solana node. Monitoring target wallets..."
+                    )
+
+                    for addr in list(manager.target_wallets.keys()):
+                        await manager.subscribe_wallet_wss(addr)
+
+                    while True:
+                        msg = await asyncio.wait_for(websocket.recv(), timeout=30)
+                        await manager.process_incoming_message(msg)
+
+            except TimeoutError:
+                pass
+            except websockets.exceptions.ConnectionClosed:
+                print("[WSS] Connection closed. Reconnecting...")
+                await asyncio.sleep(RECONNECT_DELAY)
+            except Exception as e:  # noqa: BLE001
+                print(f"[WSS] Connection error: {e}")
+                await asyncio.sleep(RECONNECT_DELAY)
+    finally:
+        await manager.close_all_positions_and_cleanup()
+        await server.stop()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nStopping Copy Trading Dashboard & Bot...")

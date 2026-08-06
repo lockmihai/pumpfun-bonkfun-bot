@@ -1,0 +1,240 @@
+"""
+Dashboard web server for copy-trading bot monitoring and wallet control.
+Built with aiohttp HTTP server and WebSockets.
+"""
+
+import asyncio
+import json
+from collections.abc import Awaitable
+from pathlib import Path
+from typing import Any
+
+from aiohttp import WSMsgType, web
+
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+class DashboardServer:
+    """HTTP & WebSocket server for the copy-trading dashboard."""
+
+    def __init__(
+        self,
+        manager: Any,  # noqa: ANN401
+        host: str = "0.0.0.0",  # noqa: S104
+        port: int = 8080,
+    ) -> None:
+        """Initialize DashboardServer.
+
+        Args:
+            manager: CopyTradingManager or SimulatedCopyTradingManager instance
+            host: Host IP to bind server
+            port: Port to bind server
+        """
+        self.manager = manager
+        self.host = host
+        self.port = port
+        self.app = web.Application()
+        self.ws_clients: set[web.WebSocketResponse] = set()
+        self.runner: web.AppRunner | None = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
+
+        self._setup_routes()
+
+    def _spawn_task(self, coro: Awaitable[Any]) -> None:
+        """Spawn a background task and maintain reference until completion."""
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    def _setup_routes(self) -> None:
+        """Register HTTP and WebSocket route handlers."""
+        self.app.router.add_get("/", self.handle_index)
+        self.app.router.add_get("/api/wallets", self.handle_get_wallets)
+        self.app.router.add_post("/api/wallets", self.handle_add_wallet)
+        self.app.router.add_post(
+            "/api/wallets/{address}/pause", self.handle_pause_wallet
+        )
+        self.app.router.add_post(
+            "/api/wallets/{address}/resume", self.handle_resume_wallet
+        )
+        self.app.router.add_delete("/api/wallets/{address}", self.handle_remove_wallet)
+        self.app.router.add_get("/api/positions", self.handle_get_positions)
+        self.app.router.add_post("/api/shutdown", self.handle_shutdown)
+        self.app.router.add_get("/ws", self.handle_websocket)
+
+    async def handle_index(self, _request: web.Request) -> web.Response:
+        """Serve index.html dashboard single page application."""
+        html_path = Path(__file__).parent / "index.html"
+        if html_path.exists():
+            return web.FileResponse(html_path)
+        return web.Response(text="Dashboard index.html not found", status=404)
+
+    async def handle_get_wallets(self, _request: web.Request) -> web.Response:
+        """Return list of monitored target wallets."""
+        wallets = []
+        for addr, cfg in self.manager.target_wallets.items():
+            wallets.append(
+                {
+                    "address": addr,
+                    "enabled": cfg.enabled,
+                    "buy_amount_sol": cfg.buy_amount_sol,
+                    "copy_buy_ratio": cfg.copy_buy_ratio,
+                    "copy_sells": cfg.copy_sells,
+                    "max_positions": cfg.max_positions,
+                    "label": cfg.label,
+                }
+            )
+        return web.json_response({"wallets": wallets})
+
+    async def handle_add_wallet(self, request: web.Request) -> web.Response:
+        """Add a new target wallet to watch."""
+        try:
+            data = await request.json()
+            address = data.get("address")
+            if not address:
+                return web.json_response(
+                    {"error": "Missing wallet address"}, status=400
+                )
+
+            from trading.copy_trader import TargetWalletConfig  # noqa: PLC0415
+
+            cfg = TargetWalletConfig(
+                address=address,
+                enabled=data.get("enabled", True),
+                buy_amount_sol=float(data.get("buy_amount_sol", 0.01)),
+                copy_buy_ratio=(
+                    float(data["copy_buy_ratio"])
+                    if data.get("copy_buy_ratio") is not None
+                    else None
+                ),
+                copy_sells=data.get("copy_sells", True),
+                max_positions=int(data.get("max_positions", 5)),
+                label=data.get("label", ""),
+            )
+
+            self.manager.add_wallet(cfg)
+            if hasattr(self.manager, "subscribe_wallet_wss"):
+                self._spawn_task(self.manager.subscribe_wallet_wss(address))
+
+            await self.broadcast(
+                {"type": "wallet_update", "action": "add", "address": address}
+            )
+            return web.json_response({"status": "success", "address": address})
+
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": str(e)}, status=500)
+
+    async def handle_pause_wallet(self, request: web.Request) -> web.Response:
+        """Pause copy trading for target wallet."""
+        address = request.match_info["address"]
+        self.manager.pause_wallet(address)
+        await self.broadcast(
+            {"type": "wallet_update", "action": "pause", "address": address}
+        )
+        return web.json_response({"status": "paused", "address": address})
+
+    async def handle_resume_wallet(self, request: web.Request) -> web.Response:
+        """Resume copy trading for target wallet."""
+        address = request.match_info["address"]
+        self.manager.resume_wallet(address)
+        await self.broadcast(
+            {"type": "wallet_update", "action": "resume", "address": address}
+        )
+        return web.json_response({"status": "resumed", "address": address})
+
+    async def handle_remove_wallet(self, request: web.Request) -> web.Response:
+        """Remove target wallet from monitoring."""
+        address = request.match_info["address"]
+        self.manager.remove_wallet(address)
+        await self.broadcast(
+            {"type": "wallet_update", "action": "remove", "address": address}
+        )
+        return web.json_response({"status": "removed", "address": address})
+
+    async def handle_get_positions(self, _request: web.Request) -> web.Response:
+        """Return list of active copy positions."""
+        positions = []
+        for (w_addr, mint), pos in self.manager.positions.items():
+            positions.append(
+                {
+                    "target_address": w_addr,
+                    "mint": mint,
+                    "sol_spent": getattr(pos, "sol_spent", 0.0),
+                    "tokens_bought": getattr(
+                        pos, "tokens_bought", getattr(pos, "token_amount", 0)
+                    ),
+                }
+            )
+        return web.json_response({"positions": positions})
+
+    async def handle_shutdown(self, _request: web.Request) -> web.Response:
+        """Trigger emergency exit cleanup (sell positions and close token accounts)."""
+        logger.info("[Dashboard] Shutdown endpoint invoked via web UI.")
+        await self.broadcast(
+            {
+                "type": "log",
+                "level": "system",
+                "message": "Emergency exit cleanup triggered from Web UI...",
+            }
+        )
+        if hasattr(self.manager, "close_all_positions_and_cleanup"):
+            self._spawn_task(self.manager.close_all_positions_and_cleanup())
+        return web.json_response({"status": "cleaning_up"})
+
+    async def handle_websocket(self, request: web.Request) -> web.WebSocketResponse:
+        """Handle incoming browser WebSocket connections for live log streaming."""
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+
+        self.ws_clients.add(ws)
+        logger.info("New WebSocket client connected to Dashboard")
+
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    pass
+                elif msg.type == WSMsgType.ERROR:
+                    logger.warning(
+                        f"WebSocket connection closed with exception {ws.exception()}"
+                    )
+        finally:
+            self.ws_clients.remove(ws)
+            logger.info("WebSocket client disconnected from Dashboard")
+
+        return ws
+
+    async def broadcast(self, data: dict[str, Any]) -> None:
+        """Broadcast a message payload to all active WebSocket browser clients.
+
+        Args:
+            data: Message dictionary to send
+        """
+        if not self.ws_clients:
+            return
+
+        payload = json.dumps(data)
+        closed_clients = set()
+
+        for ws in self.ws_clients:
+            try:
+                await ws.send_str(payload)
+            except Exception:  # noqa: BLE001
+                closed_clients.add(ws)
+
+        self.ws_clients.difference_update(closed_clients)
+
+    async def start(self) -> None:
+        """Start the Dashboard web server."""
+        self.runner = web.AppRunner(self.app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, self.host, self.port)
+        await site.start()
+        logger.info(f"Dashboard Web UI running at http://localhost:{self.port}")
+
+    async def stop(self) -> None:
+        """Stop the Dashboard web server."""
+        if self.runner:
+            await self.runner.cleanup()
+            logger.info("Dashboard Web UI stopped.")

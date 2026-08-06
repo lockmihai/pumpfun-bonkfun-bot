@@ -421,6 +421,40 @@ def validate_all_platform_configs(config_dir: str = "bots") -> dict[str, Any]:
     return results
 
 
+def parse_copy_trading_configs(config: dict) -> list:
+    """Extract TargetWalletConfig objects from a bot configuration dictionary.
+
+    Args:
+        config: Loaded bot configuration dictionary
+
+    Returns:
+        List of TargetWalletConfig objects if copy_trading section exists
+    """
+    from trading.copy_trader import TargetWalletConfig  # noqa: PLC0415
+
+    copy_cfg = config.get("copy_trading", {})
+    if not copy_cfg.get("enabled", False):
+        return []
+
+    target_wallets = []
+    for wallet_entry in copy_cfg.get("target_wallets", []):
+        if not wallet_entry.get("address"):
+            continue
+        cfg = TargetWalletConfig(
+            address=wallet_entry["address"],
+            enabled=wallet_entry.get("enabled", True),
+            buy_amount_sol=wallet_entry.get("buy_amount_sol", 0.01),
+            copy_buy_ratio=wallet_entry.get("copy_buy_ratio"),
+            copy_sells=wallet_entry.get("copy_sells", True),
+            max_positions=wallet_entry.get("max_positions", 5),
+            label=wallet_entry.get("label", ""),
+        )
+        target_wallets.append(cfg)
+
+    return target_wallets
+
+
+
 if __name__ == "__main__":
     # Example usage with platform configuration validation
     import sys

@@ -1,0 +1,41 @@
+# Multi-wallet Copy Trading Bot Configuration
+name: "bot-copy-trader"
+env_file: ".env"
+rpc_endpoint: "${SOLANA_NODE_RPC_ENDPOINT}"
+wss_endpoint: "${SOLANA_NODE_WSS_ENDPOINT}"
+private_key: "${SOLANA_PRIVATE_KEY}"
+
+enabled: false  # Disabled by default until target wallets are configured
+separate_process: false
+platform: "pump_fun"
+
+# Default trading parameters
+trade:
+  buy_amount: 0.01
+  buy_slippage: 0.20
+  sell_slippage: 0.20
+  exit_strategy: "manual"
+
+filters:
+  listener_type: "logs"
+  max_token_age: 0.001
+
+# Copy Trading configuration
+copy_trading:
+  enabled: true
+  target_wallets:
+    - address: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+      label: "Alpha-Trader-1"
+      buy_amount_sol: 0.02
+      copy_buy_ratio: null  # Fixed SOL amount
+      copy_sells: true
+      max_positions: 5
+      enabled: true
+
+priority_fees:
+  enable_fixed: true
+  fixed_amount: 500000
+  hard_cap: 1000000
+
+retries:
+  max_attempts: 5
