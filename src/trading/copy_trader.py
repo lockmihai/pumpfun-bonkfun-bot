@@ -22,6 +22,7 @@ from solders.pubkey import Pubkey
 
 from core.client import SolanaClient
 from core.wallet import Wallet
+from db.tracker_db import TrackedWallet, TrackerDB, WalletActivity
 from interfaces.core import Platform, TokenInfo
 from trading.platform_aware import PlatformAwareBuyer, PlatformAwareSeller
 from trading.position import Position
@@ -60,6 +61,7 @@ class CopyTradingManager:
         platform: Platform = Platform.PUMP_FUN,
         buy_slippage: float = 0.20,
         sell_slippage: float = 0.20,
+        db: TrackerDB | None = None,
     ) -> None:
         """Initialize CopyTradingManager.
 
@@ -70,6 +72,7 @@ class CopyTradingManager:
             platform: Platform target (pump.fun or letsbonk)
             buy_slippage: Max allowed slippage for buy trades
             sell_slippage: Max allowed slippage for sell trades
+            db: Optional TrackerDB instance for activity logging & analytics
         """
         self.client = client
         self.wallet = wallet
@@ -77,6 +80,7 @@ class CopyTradingManager:
         self.platform = platform
         self.buy_slippage = buy_slippage
         self.sell_slippage = sell_slippage
+        self.db = db
 
         self.buyer = PlatformAwareBuyer(client, wallet)
         self.seller = PlatformAwareSeller(client, wallet)
@@ -92,6 +96,19 @@ class CopyTradingManager:
         self._pending_requests: dict[int, str] = {}
         self._lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task[Any]] = set()
+
+        if self.db:
+            db_wallets = self.db.get_all_wallets()
+            for dw in db_wallets:
+                self.target_wallets[dw.address] = TargetWalletConfig(
+                    address=dw.address,
+                    enabled=dw.enabled,
+                    buy_amount_sol=dw.buy_amount_sol,
+                    copy_buy_ratio=dw.copy_buy_ratio,
+                    copy_sells=dw.copy_sells,
+                    max_positions=dw.max_positions,
+                    label=dw.label,
+                )
 
     def _spawn_task(self, coro: Awaitable[Any]) -> None:
         """Spawn a background task and maintain reference until completion."""
@@ -112,6 +129,18 @@ class CopyTradingManager:
         logger.info(
             f"Added target wallet {config.address} ({config.label or 'unlabeled'})"
         )
+        if self.db:
+            self.db.add_wallet(
+                TrackedWallet(
+                    address=config.address,
+                    label=config.label,
+                    enabled=config.enabled,
+                    buy_amount_sol=config.buy_amount_sol,
+                    copy_buy_ratio=config.copy_buy_ratio,
+                    copy_sells=config.copy_sells,
+                    max_positions=config.max_positions,
+                )
+            )
         if self._websocket and not self._websocket.closed:
             self._spawn_task(self.subscribe_wallet_wss(config.address))
         return True
@@ -128,6 +157,8 @@ class CopyTradingManager:
         if address in self.target_wallets:
             del self.target_wallets[address]
             logger.info(f"Removed target wallet {address}")
+            if self.db:
+                self.db.remove_wallet(address)
             if self._websocket and not self._websocket.closed:
                 self._spawn_task(self.unsubscribe_wallet_wss(address))
             return True
@@ -145,6 +176,8 @@ class CopyTradingManager:
         if address in self.target_wallets:
             self.target_wallets[address].enabled = False
             logger.info(f"Paused target wallet {address}")
+            if self.db:
+                self.db.update_wallet_status(address, enabled=False)
             return True
         return False
 
@@ -160,6 +193,8 @@ class CopyTradingManager:
         if address in self.target_wallets:
             self.target_wallets[address].enabled = True
             logger.info(f"Resumed target wallet {address}")
+            if self.db:
+                self.db.update_wallet_status(address, enabled=True)
             return True
         return False
 
@@ -282,7 +317,7 @@ class CopyTradingManager:
                     continue
         return None
 
-    async def _process_target_trade(
+    async def _process_target_trade(  # noqa: PLR0912
         self,
         target_address: str,
         wallet_cfg: TargetWalletConfig,
@@ -304,6 +339,7 @@ class CopyTradingManager:
         is_buy = event["is_buy"]
         self.mints_traded.add(mint_str)
 
+        copy_executed = False
         if is_buy:
             logger.info(
                 f"Target BUY detected from {target_address} (sig={signature}) for mint {mint_str}"
@@ -315,36 +351,38 @@ class CopyTradingManager:
                 logger.warning(
                     f"Skipping copy buy: target wallet {target_address} reached max positions limit"
                 )
-                return
-
-            sol_amount = (
-                event["sol_amount"] / 1_000_000_000 * wallet_cfg.copy_buy_ratio
-                if wallet_cfg.copy_buy_ratio is not None
-                else wallet_cfg.buy_amount_sol
-            )
-
-            mint_pubkey = Pubkey.from_string(mint_str)
-            token_info = TokenInfo(
-                name="CopyToken",
-                symbol="COPY",
-                uri="",
-                mint=mint_pubkey,
-                platform=self.platform,
-            )
-
-            res = await self.buyer.buy(token_info, sol_amount, self.buy_slippage)
-            if res.success:
-                pos = Position(
-                    mint=mint_str,
-                    buy_price=res.price,
-                    token_amount=res.token_amount,
-                    buy_timestamp=asyncio.get_event_loop().time(),
-                    sol_spent=sol_amount,
-                )
-                self.positions[(target_address, mint_str)] = pos
-                logger.info(f"Successfully copy bought {mint_str} (tx={res.tx_hash})")
             else:
-                logger.error(f"Copy buy failed for {mint_str}: {res.error_message}")
+                sol_amount = (
+                    event["sol_amount"] / 1_000_000_000 * wallet_cfg.copy_buy_ratio
+                    if wallet_cfg.copy_buy_ratio is not None
+                    else wallet_cfg.buy_amount_sol
+                )
+
+                mint_pubkey = Pubkey.from_string(mint_str)
+                token_info = TokenInfo(
+                    name="CopyToken",
+                    symbol="COPY",
+                    uri="",
+                    mint=mint_pubkey,
+                    platform=self.platform,
+                )
+
+                res = await self.buyer.buy(token_info, sol_amount, self.buy_slippage)
+                if res.success:
+                    copy_executed = True
+                    pos = Position(
+                        mint=mint_str,
+                        buy_price=res.price,
+                        token_amount=res.token_amount,
+                        buy_timestamp=asyncio.get_event_loop().time(),
+                        sol_spent=sol_amount,
+                    )
+                    self.positions[(target_address, mint_str)] = pos
+                    logger.info(
+                        f"Successfully copy bought {mint_str} (tx={res.tx_hash})"
+                    )
+                else:
+                    logger.error(f"Copy buy failed for {mint_str}: {res.error_message}")
 
         else:
             logger.info(
@@ -352,29 +390,54 @@ class CopyTradingManager:
             )
             if not wallet_cfg.copy_sells:
                 logger.info(f"Copy sell disabled for target wallet {target_address}")
-                return
-
-            pos_key = (target_address, mint_str)
-            if pos_key in self.positions:
-                pos = self.positions.pop(pos_key)
-                token_info = TokenInfo(
-                    name="CopyToken",
-                    symbol="COPY",
-                    uri="",
-                    mint=Pubkey.from_string(mint_str),
-                    platform=self.platform,
-                )
-                res = await self.seller.sell(
-                    token_info, pos.token_amount, self.sell_slippage
-                )
-                if res.success:
-                    logger.info(f"Successfully copy sold {mint_str} (tx={res.tx_hash})")
-                else:
-                    logger.error(
-                        f"Copy sell failed for {mint_str}: {res.error_message}"
-                    )
             else:
-                logger.info(f"No copy trading position active for mint {mint_str}")
+                pos_key = (target_address, mint_str)
+                if pos_key in self.positions:
+                    pos = self.positions.pop(pos_key)
+                    token_info = TokenInfo(
+                        name="CopyToken",
+                        symbol="COPY",
+                        uri="",
+                        mint=Pubkey.from_string(mint_str),
+                        platform=self.platform,
+                    )
+                    res = await self.seller.sell(
+                        token_info, pos.token_amount, self.sell_slippage
+                    )
+                    if res.success:
+                        copy_executed = True
+                        logger.info(
+                            f"Successfully copy sold {mint_str} (tx={res.tx_hash})"
+                        )
+                    else:
+                        logger.error(
+                            f"Copy sell failed for {mint_str}: {res.error_message}"
+                        )
+                else:
+                    logger.info(f"No copy trading position active for mint {mint_str}")
+
+        if self.db:
+            raw_sol = event["sol_amount"] / 1_000_000_000
+            raw_tokens = event["token_amount"] / 1_000_000
+            price = raw_sol / raw_tokens if raw_tokens > 0 else 0.0
+            platform_name = (
+                self.platform.value
+                if hasattr(self.platform, "value")
+                else str(self.platform)
+            )
+            self.db.record_activity(
+                WalletActivity(
+                    wallet_address=target_address,
+                    signature=signature,
+                    platform=platform_name,
+                    trade_type="BUY" if is_buy else "SELL",
+                    token_mint=mint_str,
+                    amount_sol=raw_sol,
+                    amount_tokens=raw_tokens,
+                    price_sol=price,
+                    is_copy_executed=copy_executed,
+                )
+            )
 
     async def close_all_positions_and_cleanup(
         self,
