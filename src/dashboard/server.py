@@ -59,8 +59,12 @@ class DashboardServer:
         self.app.router.add_post(
             "/api/wallets/{address}/resume", self.handle_resume_wallet
         )
+        self.app.router.add_post(
+            "/api/wallets/{address}/toggle", self.handle_toggle_wallet
+        )
         self.app.router.add_delete("/api/wallets/{address}", self.handle_remove_wallet)
         self.app.router.add_get("/api/positions", self.handle_get_positions)
+        self.app.router.add_get("/api/leaderboard", self.handle_get_leaderboard)
         self.app.router.add_post("/api/shutdown", self.handle_shutdown)
         self.app.router.add_get("/ws", self.handle_websocket)
 
@@ -72,20 +76,44 @@ class DashboardServer:
         return web.Response(text="Dashboard index.html not found", status=404)
 
     async def handle_get_wallets(self, _request: web.Request) -> web.Response:
-        """Return list of monitored target wallets."""
+        """Return list of monitored target wallets enriched with performance stats."""
         wallets = []
+        db = getattr(self.manager, "db", None)
+
         for addr, cfg in self.manager.target_wallets.items():
-            wallets.append(
-                {
-                    "address": addr,
-                    "enabled": cfg.enabled,
-                    "buy_amount_sol": cfg.buy_amount_sol,
-                    "copy_buy_ratio": cfg.copy_buy_ratio,
-                    "copy_sells": cfg.copy_sells,
-                    "max_positions": cfg.max_positions,
-                    "label": cfg.label,
-                }
-            )
+            item = {
+                "address": addr,
+                "enabled": cfg.enabled,
+                "buy_amount_sol": cfg.buy_amount_sol,
+                "copy_buy_ratio": cfg.copy_buy_ratio,
+                "copy_sells": cfg.copy_sells,
+                "max_positions": cfg.max_positions,
+                "label": cfg.label,
+                "net_pnl_sol": 0.0,
+                "win_rate_pct": 0.0,
+                "total_trades": 0,
+                "win_count": 0,
+                "loss_count": 0,
+                "avg_roi_pct": 0.0,
+                "profit_factor": 0.0,
+                "avg_holding_time_sec": 0.0,
+                "score": 0.0,
+            }
+
+            if db:
+                stats = db.compute_wallet_stats(addr)
+                item["net_pnl_sol"] = stats.net_realized_pnl_sol
+                item["win_rate_pct"] = stats.win_rate_pct
+                item["total_trades"] = stats.total_trades
+                item["win_count"] = stats.win_count
+                item["loss_count"] = stats.loss_count
+                item["avg_roi_pct"] = stats.avg_roi_pct
+                item["profit_factor"] = stats.profit_factor
+                item["avg_holding_time_sec"] = stats.avg_holding_time_sec
+                item["score"] = stats.score
+
+            wallets.append(item)
+
         return web.json_response({"wallets": wallets})
 
     async def handle_add_wallet(self, request: web.Request) -> web.Response:
@@ -143,6 +171,58 @@ class DashboardServer:
             {"type": "wallet_update", "action": "resume", "address": address}
         )
         return web.json_response({"status": "resumed", "address": address})
+
+    async def handle_toggle_wallet(self, request: web.Request) -> web.Response:
+        """Toggle copy-trading state for target wallet."""
+        address = request.match_info["address"]
+        if address in self.manager.target_wallets:
+            cfg = self.manager.target_wallets[address]
+            new_state = not cfg.enabled
+            if new_state:
+                self.manager.resume_wallet(address)
+            else:
+                self.manager.pause_wallet(address)
+
+            await self.broadcast(
+                {
+                    "type": "wallet_update",
+                    "action": "toggle",
+                    "address": address,
+                    "enabled": new_state,
+                }
+            )
+            return web.json_response(
+                {"status": "toggled", "address": address, "enabled": new_state}
+            )
+        return web.json_response({"error": "Wallet not found"}, status=404)
+
+    async def handle_get_leaderboard(self, _request: web.Request) -> web.Response:
+        """Return ranked leaderboard entries from TrackerDB."""
+        db = getattr(self.manager, "db", None)
+        if not db:
+            return web.json_response({"leaderboard": []})
+
+        entries = db.get_leaderboard(min_trades=1, sort_by="score")
+        payload = [
+            {
+                "rank": e.rank,
+                "address": e.wallet_address,
+                "label": e.label,
+                "total_trades": e.total_trades,
+                "net_pnl_sol": e.net_pnl_sol,
+                "win_rate_pct": e.win_rate_pct,
+                "avg_roi_pct": e.avg_roi_pct,
+                "profit_factor": e.profit_factor,
+                "score": e.score,
+                "enabled": (
+                    self.manager.target_wallets[e.wallet_address].enabled
+                    if e.wallet_address in self.manager.target_wallets
+                    else False
+                ),
+            }
+            for e in entries
+        ]
+        return web.json_response({"leaderboard": payload})
 
     async def handle_remove_wallet(self, request: web.Request) -> web.Response:
         """Remove target wallet from monitoring."""

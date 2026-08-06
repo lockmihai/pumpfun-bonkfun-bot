@@ -27,6 +27,7 @@ from simulate_copy_trading import (
 )
 
 from dashboard.server import DashboardServer
+from db.tracker_db import TrackerDB, WalletActivity
 
 load_dotenv()
 
@@ -36,8 +37,9 @@ WSS_ENDPOINT = os.environ.get("SOLANA_NODE_WSS_ENDPOINT")
 class WebSimulatedCopyTradingManager(SimulatedCopyTradingManager):
     """Subclass of SimulatedCopyTradingManager that broadcasts trade events to Web Dashboard."""
 
-    def __init__(self, wss_endpoint: str) -> None:
+    def __init__(self, wss_endpoint: str, db: TrackerDB | None = None) -> None:
         super().__init__(wss_endpoint)
+        self.db = db
         self.dashboard_server: DashboardServer | None = None
 
     async def handle_simulated_trade(
@@ -51,6 +53,21 @@ class WebSimulatedCopyTradingManager(SimulatedCopyTradingManager):
         await super().handle_simulated_trade(
             target_address, wallet_cfg, signature, event
         )
+
+        if self.db:
+            sol_amt = event["sol_amount"] / 1_000_000_000
+            tok_amt = event["token_amount"] / 1_000_000
+            self.db.record_activity(
+                WalletActivity(
+                    wallet_address=target_address,
+                    signature=signature,
+                    platform="pumpfun",
+                    trade_type="BUY" if event["is_buy"] else "SELL",
+                    token_mint=event["mint"],
+                    amount_sol=sol_amt,
+                    amount_tokens=tok_amt,
+                )
+            )
 
         if self.dashboard_server:
             await self.dashboard_server.broadcast(
@@ -76,7 +93,8 @@ async def main() -> None:
     print("   Web Dashboard: http://localhost:8080")
     print("=" * 70)
 
-    manager = WebSimulatedCopyTradingManager(WSS_ENDPOINT)
+    db = TrackerDB("data/dashboard_demo_tracker.db")
+    manager = WebSimulatedCopyTradingManager(WSS_ENDPOINT, db=db)
 
     # Add initial demo target wallet
     manager.add_wallet(
@@ -89,8 +107,8 @@ async def main() -> None:
 
     server = DashboardServer(
         manager=manager,
-        host="0.0.0.0",
-        port=8080,  # noqa: S104
+        host="0.0.0.0",  # noqa: S104
+        port=8080,
     )
     manager.dashboard_server = server
 

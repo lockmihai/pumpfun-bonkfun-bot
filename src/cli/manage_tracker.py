@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
+from analytics.wallet_crawler import CrawlerCriteria, WalletCrawler
 from db.tracker_db import TrackedWallet, TrackerDB
 
 
@@ -27,7 +29,7 @@ def format_table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join([header_str, separator, *row_strs])
 
 
-def main() -> None:  # noqa: PLR0915
+def main() -> None:  # noqa: C901, PLR0912, PLR0915
     """Main CLI entry point."""
     parser = argparse.ArgumentParser(
         description="Target Wallet Tracker & Copy-Trading Analytics Manager"
@@ -86,6 +88,46 @@ def main() -> None:  # noqa: PLR0915
         choices=["score", "pnl", "win_rate", "roi"],
         default="score",
         help="Metric to sort leaderboard by",
+    )
+
+    # Crawl subcommand
+    crawl_parser = subparsers.add_parser(
+        "crawl", help="Scan candidate wallets and evaluate 24h PnL performance"
+    )
+    crawl_parser.add_argument(
+        "--file", help="File containing candidate wallet addresses (one per line)"
+    )
+    crawl_parser.add_argument(
+        "--address", help="Single or comma-separated candidate wallet address(es)"
+    )
+    crawl_parser.add_argument(
+        "--min-trades",
+        type=int,
+        default=15,
+        help="Min daily trades required (default: 15)",
+    )
+    crawl_parser.add_argument(
+        "--max-trades",
+        type=int,
+        default=40,
+        help="Max daily trades limit (default: 40, excludes sniper bots)",
+    )
+    crawl_parser.add_argument(
+        "--min-winrate",
+        type=float,
+        default=60.0,
+        help="Min win rate %% required (default: 60.0)",
+    )
+    crawl_parser.add_argument(
+        "--min-pnl",
+        type=float,
+        default=0.05,
+        help="Min 24h net PnL SOL required (default: 0.05)",
+    )
+    crawl_parser.add_argument(
+        "--no-auto-add",
+        action="store_true",
+        help="Do not auto-save qualified wallets to database",
     )
 
     args = parser.parse_args()
@@ -201,6 +243,60 @@ def main() -> None:  # noqa: PLR0915
         ]
         print(f"=== Copy-Trading Wallet Leaderboard (Sorted by: {args.sort}) ===")
         print(format_table(headers, rows))
+
+    elif args.command == "crawl":
+        candidates: list[str] = []
+        if args.file:
+            path = Path(args.file)
+            if path.exists():
+                with path.open() as f:
+                    candidates.extend([line.strip() for line in f if line.strip()])
+            else:
+                print(f"⚠️ Candidate file not found: {args.file}")
+                return
+        if args.address:
+            candidates.extend([a.strip() for a in args.address.split(",") if a.strip()])
+
+        if not candidates:
+            print("⚠️ No candidate addresses provided. Use --file or --address.")
+            return
+
+        criteria = CrawlerCriteria(
+            min_daily_trades=args.min_trades,
+            max_daily_trades=args.max_trades,
+            min_win_rate_pct=args.min_winrate,
+            min_net_pnl_sol=args.min_pnl,
+        )
+        crawler = WalletCrawler(db=db, criteria=criteria)
+        print(
+            f"🔍 Scanning {len(candidates)} candidate wallets with criteria:"
+            f" {criteria.min_daily_trades}-{criteria.max_daily_trades} trades/day,"
+            f" >{criteria.min_win_rate_pct}% win rate, >{criteria.min_net_pnl_sol} SOL PnL..."
+        )
+
+        qualified_count = 0
+        for addr in candidates:
+            # Query existing activities recorded for this address in DB or analyze
+            activities = db.get_activities(wallet_address=addr, limit=500)
+            res = crawler.crawl_and_evaluate_wallet(
+                addr, activities, auto_add_to_db=not args.no_auto_add
+            )
+
+            status_str = "✅ QUALIFIED" if res.is_qualified else "❌ REJECTED"
+            print(
+                f"[{status_str}] {addr[:8]}... | Trades: {res.total_trades} | PnL:"
+                f" {res.net_pnl_sol:+.4f} SOL | Win Rate: {res.win_rate_pct:.1f}%"
+            )
+            if not res.is_qualified:
+                for reason in res.rejection_reasons:
+                    print(f"   └─ {reason}")
+            else:
+                qualified_count += 1
+
+        print(
+            f"\nFinished crawling. {qualified_count}/{len(candidates)} wallets qualified"
+            f" {'and saved to DB' if not args.no_auto_add else ''}."
+        )
 
 
 if __name__ == "__main__":

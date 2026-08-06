@@ -23,13 +23,15 @@ class Position:
     """Represents an active trading position."""
 
     # Token information
-    mint: Pubkey
+    mint: Pubkey | str
     symbol: str
 
     # Position details
     entry_price: float
     quantity: float
-    entry_time: datetime
+    entry_time: datetime | None = None
+    buy_timestamp: float | None = None
+    sol_spent: float = 0.0
 
     # Exit conditions
     take_profit_price: float | None = None
@@ -42,8 +44,18 @@ class Position:
     exit_price: float | None = None
     exit_time: datetime | None = None
 
+    @property
+    def token_amount(self) -> float:
+        """Alias property for quantity."""
+        return self.quantity
+
+    @property
+    def buy_price(self) -> float:
+        """Alias property for entry_price."""
+        return self.entry_price
+
     @classmethod
-    def create_from_buy_result(
+    def create_from_buy_result(  # noqa: PLR0913
         cls,
         mint: Pubkey,
         symbol: str,
@@ -136,11 +148,11 @@ class Position:
             Dictionary with PnL information
         """
         if self.is_active and current_price is None:
-            raise ValueError("current_price required for active position")
+            raise ValueError("current_price required for active position")  # noqa: TRY003
 
         price_to_use = self.exit_price if not self.is_active else current_price
         if price_to_use is None:
-            raise ValueError("No price available for PnL calculation")
+            raise ValueError("No price available for PnL calculation")  # noqa: TRY003
 
         price_change = price_to_use - self.entry_price
         price_change_pct = (price_change / self.entry_price) * 100

@@ -14,6 +14,7 @@ import json
 import struct
 from collections.abc import Awaitable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import base58
@@ -372,8 +373,10 @@ class CopyTradingManager:
                     copy_executed = True
                     pos = Position(
                         mint=mint_str,
-                        buy_price=res.price,
-                        token_amount=res.token_amount,
+                        symbol="COPY",
+                        entry_price=res.price,
+                        quantity=res.token_amount,
+                        entry_time=datetime.now(UTC),
                         buy_timestamp=asyncio.get_event_loop().time(),
                         sol_spent=sol_amount,
                     )
