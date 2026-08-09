@@ -99,9 +99,10 @@ async def main() -> None:
     # Add initial demo target wallet
     manager.add_wallet(
         TargetWalletConfig(
-            address="6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-            label="Alpha-Trader-1",
-            buy_amount_sol=0.02,
+            address="5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
+            label="DEX",
+            buy_amount_sol=0.002,
+            max_positions=20
         )
     )
 
