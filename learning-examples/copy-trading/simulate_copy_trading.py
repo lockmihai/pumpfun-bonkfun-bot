@@ -124,6 +124,17 @@ def parse_trade_event_from_logs(logs: list[str]) -> dict[str, Any] | None:
     return None
 
 
+def _is_ws_closed(ws: Any) -> bool:  # noqa: ANN401
+    """Check if a WebSocket connection is closed or uninitialized across websockets versions."""
+    if ws is None:
+        return True
+    if hasattr(ws, "closed"):
+        return bool(ws.closed)
+    if hasattr(ws, "open"):
+        return not bool(ws.open)
+    return getattr(ws, "close_code", None) is not None
+
+
 class SimulatedCopyTradingManager:
     """Multi-wallet copy trading manager supporting dynamic start/stop and subscription management."""
 
@@ -168,7 +179,7 @@ class SimulatedCopyTradingManager:
 
     async def subscribe_wallet_wss(self, address: str) -> None:
         """Send dynamic WSS logsSubscribe for a wallet."""
-        if not self.websocket or self.websocket.closed:
+        if _is_ws_closed(self.websocket):
             return
 
         async with self._lock:
@@ -188,7 +199,7 @@ class SimulatedCopyTradingManager:
     async def unsubscribe_wallet_wss(self, address: str) -> None:
         """Send dynamic WSS logsUnsubscribe for a wallet."""
         sub_id = self.wallet_sub_ids.get(address)
-        if not sub_id or not self.websocket or self.websocket.closed:
+        if not sub_id or _is_ws_closed(self.websocket):
             return
 
         async with self._lock:
@@ -388,7 +399,7 @@ async def run_demo_simulation() -> None:
         sys.argv[1:]
         if len(sys.argv) > 1
         else [
-            "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+            "BRSoAg2hiLN1o4KQjbcc5NYM3Vto3xzvPobmmcMHrwHh",
         ]
     )
 
@@ -407,7 +418,7 @@ async def run_demo_simulation() -> None:
             TargetWalletConfig(
                 address=demo_new_wallet,
                 label="Dynamic-Target-X",
-                buy_amount_sol=0.05,
+                buy_amount_sol=0.005,
             )
         )
         await manager.subscribe_wallet_wss(demo_new_wallet)

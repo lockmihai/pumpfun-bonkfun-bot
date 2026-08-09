@@ -51,6 +51,17 @@ class TargetWalletConfig:
     label: str = ""
 
 
+def _is_ws_closed(ws: Any) -> bool:  # noqa: ANN401
+    """Check if a WebSocket connection is closed or uninitialized across websockets versions."""
+    if ws is None:
+        return True
+    if hasattr(ws, "closed"):
+        return bool(ws.closed)
+    if hasattr(ws, "open"):
+        return not bool(ws.open)
+    return getattr(ws, "close_code", None) is not None
+
+
 class CopyTradingManager:
     """Manages multi-wallet copy trading and dynamic subscriptions."""
 
@@ -142,7 +153,7 @@ class CopyTradingManager:
                     max_positions=config.max_positions,
                 )
             )
-        if self._websocket and not self._websocket.closed:
+        if not _is_ws_closed(self._websocket):
             self._spawn_task(self.subscribe_wallet_wss(config.address))
         return True
 
@@ -160,7 +171,7 @@ class CopyTradingManager:
             logger.info(f"Removed target wallet {address}")
             if self.db:
                 self.db.remove_wallet(address)
-            if self._websocket and not self._websocket.closed:
+            if not _is_ws_closed(self._websocket):
                 self._spawn_task(self.unsubscribe_wallet_wss(address))
             return True
         return False
@@ -205,7 +216,7 @@ class CopyTradingManager:
 
     async def subscribe_wallet_wss(self, address: str) -> None:
         """Send RPC logsSubscribe request for target wallet."""
-        if not self._websocket or self._websocket.closed:
+        if _is_ws_closed(self._websocket):
             return
 
         async with self._lock:
@@ -225,7 +236,7 @@ class CopyTradingManager:
     async def unsubscribe_wallet_wss(self, address: str) -> None:
         """Send RPC logsUnsubscribe request for target wallet."""
         sub_id = self.wallet_sub_ids.get(address)
-        if not sub_id or not self._websocket or self._websocket.closed:
+        if not sub_id or _is_ws_closed(self._websocket):
             return
 
         async with self._lock:

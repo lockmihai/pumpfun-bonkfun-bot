@@ -110,4 +110,4 @@ cleanup:
 
 # Node provider configuration
 node:
-  max_rps: 25 # Maximum requests per second
+  max_rps: 5 # Maximum requests per second
