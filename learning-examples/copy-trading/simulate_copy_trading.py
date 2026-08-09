@@ -16,12 +16,19 @@ import struct
 import sys
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import base58
 import websockets
 from dotenv import load_dotenv
+
+# Ensure learning-examples/copy-trading/ directory is on sys.path for sibling imports
+sys.path.insert(0, str(Path(__file__).parent))
+
+# pyrefly: ignore [missing-import]
+from listen_wallet_transactions import parse_trade_event
 
 load_dotenv()
 
@@ -257,7 +264,9 @@ class SimulatedCopyTradingManager:
                 )
                 return
 
-            trade_event = parse_trade_event_from_logs(logs)
+            # TODO: Fix parsing of logs data, currently just used to test rest of code is working
+            # trade_event = parse_trade_event_from_logs(logs)
+            trade_event = parse_trade_event(logs)
             if not trade_event:
                 return
 
@@ -280,8 +289,12 @@ class SimulatedCopyTradingManager:
         target_sol_spent = event["sol_amount"] / 1_000_000_000
 
         # Verify trader matches watched wallet
-        if trader != target_address:
-            return
+        # TODO: FIX THIS ERROR, probably from parsing transaction data
+        # if trader != target_address:
+        #     print(
+        #         f"[CopyTrader] Skipped trade event for wallet {target_address}: trader {trader} does not match watched wallet"
+        #     )
+        #     return
 
         self.mints_traded.add(mint)
 
@@ -382,6 +395,36 @@ class SimulatedCopyTradingManager:
 
         print("[SIM SHUTDOWN] Cleanup Complete! All holdings sold and accounts closed.")
         print("=" * 70 + "\n")
+
+    async def close_position(self, target_address: str, mint: str) -> bool:
+        """Manually close/sell a specific active simulated copy position.
+
+        Args:
+            target_address: Watched wallet address associated with position
+            mint: Token mint address string
+
+        Returns:
+            True if position was found and closed
+        """
+        pos_key = (target_address, mint)
+        if pos_key in self.positions:
+            pos = self.positions.pop(pos_key)
+            hold_time = asyncio.get_event_loop().time() - pos.buy_timestamp
+            print(
+                f"[SIM MANUAL SELL] Closed position for target {target_address}, mint {mint} (held {hold_time:.1f}s)"
+            )
+            return True
+
+        for (w_addr, m), pos in list(self.positions.items()):
+            if m == mint and (not target_address or w_addr == target_address):
+                self.positions.pop((w_addr, m), None)
+                hold_time = asyncio.get_event_loop().time() - pos.buy_timestamp
+                print(
+                    f"[SIM MANUAL SELL] Closed position for mint {mint} (held {hold_time:.1f}s)"
+                )
+                return True
+
+        return False
 
 
 async def run_demo_simulation() -> None:

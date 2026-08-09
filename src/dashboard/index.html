@@ -628,6 +628,22 @@
             </div>
         </div>
 
+        <!-- Our Wallet's Current Hold Positions Panel -->
+        <div class="panel" style="margin-bottom: 24px;">
+            <div class="panel-header">
+                <div class="panel-title">
+                    <span>💼</span> Our Wallet's Current Hold Positions
+                </div>
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <span id="openPositionsBadge" class="badge badge-active">0 Open Positions</span>
+                    <button class="btn btn-sm btn-secondary" onclick="fetchPositions()">Refresh Holdings</button>
+                </div>
+            </div>
+            <div id="positionsContainer" class="table-container">
+                <!-- Dynamic Current Hold Positions rendered here -->
+            </div>
+        </div>
+
         <!-- Main Content Layout -->
         <div class="main-grid">
             <!-- Target Wallets Panel -->
@@ -735,6 +751,7 @@
                 document.getElementById('statusText').innerText = 'Connected (Live)';
                 addLog('system', 'WebSocket live connection established.');
                 fetchWallets();
+                fetchPositions();
                 fetchLeaderboard();
             };
 
@@ -747,15 +764,19 @@
             ws.onmessage = (event) => {
                 try {
                     const data = JSON.parse(event.data);
-                    if (data.type === 'trade_event') {
+                    if (data.type === 'trade_event' || data.type === 'position_update') {
                         tradeCount++;
-                        const logType = data.is_buy ? 'buy' : 'sell';
-                        const action = data.is_buy ? 'BUY' : 'SELL';
-                        addLog(logType, `[${action}] Target ${data.target_address.slice(0,6)}... traded mint ${data.mint.slice(0,8)}... (${data.sol_amount.toFixed(4)} SOL)`);
+                        if (data.type === 'trade_event') {
+                            const logType = data.is_buy ? 'buy' : 'sell';
+                            const action = data.is_buy ? 'BUY' : 'SELL';
+                            addLog(logType, `[${action}] Target ${data.target_address.slice(0,6)}... traded mint ${data.mint.slice(0,8)}... (${data.sol_amount.toFixed(4)} SOL)`);
+                        }
                         fetchWallets();
+                        fetchPositions();
                         fetchLeaderboard();
                     } else if (data.type === 'wallet_update') {
                         fetchWallets();
+                        fetchPositions();
                         fetchLeaderboard();
                     } else if (data.type === 'log') {
                         addLog(data.level || 'system', data.message);
@@ -772,12 +793,119 @@
                 const data = await res.json();
                 const wallets = data.wallets || [];
                 renderWallets(wallets);
-                
-                const posRes = await fetch('/api/positions');
-                const posData = await posRes.json();
-                document.getElementById('statPositions').innerText = (posData.positions || []).length;
+                fetchPositions();
             } catch (e) {
                 console.error('Failed fetching wallets:', e);
+            }
+        }
+
+        async function fetchPositions() {
+            try {
+                const res = await fetch('/api/positions');
+                const data = await res.json();
+                const positions = data.positions || [];
+                document.getElementById('statPositions').innerText = positions.length;
+                document.getElementById('openPositionsBadge').innerText = `${positions.length} Open ${positions.length === 1 ? 'Position' : 'Positions'}`;
+                renderPositions(positions);
+            } catch (e) {
+                console.error('Failed fetching positions:', e);
+            }
+        }
+
+        function formatHoldTime(sec) {
+            if (!sec || sec <= 0) return 'Just now';
+            const s = Math.floor(sec);
+            if (s < 60) return `${s}s`;
+            const m = Math.floor(s / 60);
+            const remS = s % 60;
+            if (m < 60) return `${m}m ${remS}s`;
+            const h = Math.floor(m / 60);
+            const remM = m % 60;
+            return `${h}h ${remM}m`;
+        }
+
+        function renderPositions(positions) {
+            const container = document.getElementById('positionsContainer');
+            if (!positions || positions.length === 0) {
+                container.innerHTML = `
+                    <div style="text-align: center; color: var(--text-muted); padding: 32px 16px;">
+                        <div style="font-size: 32px; margin-bottom: 8px;">🪙</div>
+                        <div style="font-size: 15px; font-weight: 600; color: var(--text-main);">No Open Positions Currently Held</div>
+                        <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">When target wallets execute buy trades, active token holdings will appear here in real-time.</div>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = `
+                <table class="leaderboard-table">
+                    <thead>
+                        <tr>
+                            <th>Token Mint</th>
+                            <th>Copied Target Wallet</th>
+                            <th>SOL Spent</th>
+                            <th>Tokens Held</th>
+                            <th>Hold Duration</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${positions.map(p => {
+                            const mintAddr = p.mint || '';
+                            const mintShort = mintAddr ? `${mintAddr.slice(0, 8)}...${mintAddr.slice(-6)}` : 'Unknown';
+                            const targetAddr = p.target_address || '';
+                            const targetShort = targetAddr ? `${targetAddr.slice(0, 8)}...${targetAddr.slice(-4)}` : 'Manual';
+                            const labelStr = p.target_label ? ` (${p.target_label})` : '';
+                            const tokensStr = p.tokens_bought ? Math.round(p.tokens_bought).toLocaleString() : '0';
+                            const durationStr = formatHoldTime(p.holding_time_sec);
+
+                            return `
+                                <tr>
+                                    <td>
+                                        <div style="display: flex; align-items: center; gap: 8px;">
+                                            <span style="color: var(--primary-sol); font-weight: 700;">${mintShort}</span>
+                                            <a href="https://pump.fun/coin/${mintAddr}" target="_blank" rel="noopener noreferrer" style="color: var(--text-muted); text-decoration: none; font-size: 12px;" title="View on Pump.fun">🔗</a>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <span>${targetShort}</span>
+                                        <span style="color: var(--text-muted); font-size: 11px;">${labelStr}</span>
+                                    </td>
+                                    <td><strong>${(p.sol_spent || 0).toFixed(4)} SOL</strong></td>
+                                    <td><strong style="color: var(--text-main);">${tokensStr}</strong></td>
+                                    <td><span class="badge badge-paused">⏱️ ${durationStr}</span></td>
+                                    <td>
+                                        <button class="btn btn-sm btn-danger" onclick="closePosition('${targetAddr}', '${mintAddr}')">
+                                            Sell Position
+                                        </button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        async function closePosition(targetAddress, mint) {
+            if (confirm(`Sell and exit position for token ${mint.slice(0, 8)}...?`)) {
+                try {
+                    const res = await fetch('/api/positions/close', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ target_address: targetAddress, mint: mint })
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.status === 'closed') {
+                        addLog('system', `[SELL] Manually sold hold position for mint ${mint.slice(0, 8)}...`);
+                        fetchPositions();
+                        fetchWallets();
+                    } else {
+                        alert('Failed to sell position: ' + (data.error || 'Unknown error'));
+                    }
+                } catch (e) {
+                    alert('Error closing position: ' + e);
+                }
             }
         }
 
@@ -979,6 +1107,7 @@
 
         // Initialize
         connectWebSocket();
+        setInterval(fetchPositions, 3000);
     </script>
 </body>
 </html>

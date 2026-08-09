@@ -210,6 +210,55 @@ class CopyTradingManager:
             return True
         return False
 
+    async def close_position(self, target_address: str, mint_str: str) -> bool:
+        """Manually close/sell a specific active copy position.
+
+        Args:
+            target_address: Watched wallet address associated with position
+            mint_str: Token mint address string
+
+        Returns:
+            True if position was found and closed
+        """
+        pos_key = (target_address, mint_str)
+        pos = self.positions.get(pos_key)
+        if not pos:
+            for (w_addr, m), p in list(self.positions.items()):
+                if m == mint_str:
+                    pos_key = (w_addr, m)
+                    pos = p
+                    break
+
+        if pos:
+            try:
+                logger.info(
+                    f"Manually selling position in mint {mint_str} (target {pos_key[0]})..."
+                )
+                token_info = TokenInfo(
+                    name="CopyToken",
+                    symbol="COPY",
+                    uri="",
+                    mint=Pubkey.from_string(mint_str),
+                    platform=self.platform,
+                )
+                res = await self.seller.sell(
+                    token_info, pos.token_amount, self.sell_slippage
+                )
+                if res.success:
+                    logger.info(
+                        f"Successfully sold position for mint {mint_str} (tx={res.tx_hash})"
+                    )
+                else:
+                    logger.error(
+                        f"Failed to sell position for mint {mint_str}: {res.error_message}"
+                    )
+            except Exception:
+                logger.exception(f"Error selling position for mint {mint_str}")
+            finally:
+                self.positions.pop(pos_key, None)
+            return True
+        return False
+
     def get_active_wallets(self) -> dict[str, TargetWalletConfig]:
         """Get dictionary of all registered target wallet configurations."""
         return dict(self.target_wallets)

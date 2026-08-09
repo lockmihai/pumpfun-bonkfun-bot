@@ -27,7 +27,7 @@ WSS_ENDPOINT = os.environ.get("SOLANA_NODE_WSS_ENDPOINT")
 # websockets' 1 MiB default, which kills the connection with a 1009 close
 # instead of delivering the message. Same value the bot's own listeners use.
 WEBSOCKET_MAX_MESSAGE_BYTES = 32 * 1024 * 1024
-WALLET_TO_TRACK = sys.argv[1] if len(sys.argv) > 1 else "..."  # Pass wallet as argv[1] or hardcode
+WALLET_TO_TRACK = sys.argv[1] if len(sys.argv) > 1 else "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"  # Pass wallet as argv[1] or hardcode
 
 # Pump.fun program constants
 PUMP_BONDING_CURVE_PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
@@ -94,10 +94,14 @@ def is_pump_bonding_curve_buysell(logs):
     """Check if transaction is a pump.fun bonding curve buy/sell transaction."""
     # Must mention pump.fun bonding curve program
     if not any(PUMP_BONDING_CURVE_PROGRAM_ID in log for log in logs):
+        print("Not a buy/sell transaction for pump.fun bonding curve program")
+        print(logs)
         return False
 
     # Must NOT mention pump AMM program (exclude migrated tokens)
     if any(PUMP_AMM_PROGRAM_ID in log for log in logs):
+        print("Not a buy/sell transaction for pump.fun bonding curve program")
+        print(logs)
         return False
 
     # Must have TradeEvent data (more reliable than instruction logs)

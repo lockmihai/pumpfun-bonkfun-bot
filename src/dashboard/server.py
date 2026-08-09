@@ -6,6 +6,7 @@ Built with aiohttp HTTP server and WebSockets.
 import asyncio
 import json
 from collections.abc import Awaitable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,7 @@ class DashboardServer:
         )
         self.app.router.add_delete("/api/wallets/{address}", self.handle_remove_wallet)
         self.app.router.add_get("/api/positions", self.handle_get_positions)
+        self.app.router.add_post("/api/positions/close", self.handle_close_position)
         self.app.router.add_get("/api/leaderboard", self.handle_get_leaderboard)
         self.app.router.add_post("/api/shutdown", self.handle_shutdown)
         self.app.router.add_get("/ws", self.handle_websocket)
@@ -234,20 +236,96 @@ class DashboardServer:
         return web.json_response({"status": "removed", "address": address})
 
     async def handle_get_positions(self, _request: web.Request) -> web.Response:
-        """Return list of active copy positions."""
+        """Return list of active copy positions currently held by our wallet."""
         positions = []
+        now_ts = asyncio.get_event_loop().time()
+
         for (w_addr, mint), pos in self.manager.positions.items():
+            buy_ts = getattr(pos, "buy_timestamp", None)
+            entry_time = getattr(pos, "entry_time", None)
+
+            holding_sec = 0.0
+            if buy_ts is not None:
+                holding_sec = max(0.0, now_ts - buy_ts)
+            elif isinstance(entry_time, datetime):
+                try:
+                    holding_sec = max(
+                        0.0,
+                        (
+                            datetime.now(UTC)
+                            - (
+                                entry_time.replace(tzinfo=UTC)
+                                if entry_time.tzinfo is None
+                                else entry_time
+                            )
+                        ).total_seconds(),
+                    )
+                except Exception as err:  # noqa: BLE001
+                    logger.warning(f"Error calculating position holding time: {err}")
+
+            target_cfg = getattr(self.manager, "target_wallets", {}).get(w_addr)
+            target_label = target_cfg.label if target_cfg else ""
+
+            sol_spent = getattr(pos, "sol_spent", 0.0)
+            tokens_bought = getattr(
+                pos,
+                "tokens_bought",
+                getattr(pos, "token_amount", getattr(pos, "quantity", 0)),
+            )
+
             positions.append(
                 {
                     "target_address": w_addr,
-                    "mint": mint,
-                    "sol_spent": getattr(pos, "sol_spent", 0.0),
-                    "tokens_bought": getattr(
-                        pos, "tokens_bought", getattr(pos, "token_amount", 0)
-                    ),
+                    "target_label": target_label,
+                    "mint": str(mint),
+                    "sol_spent": float(sol_spent),
+                    "tokens_bought": float(tokens_bought),
+                    "holding_time_sec": round(holding_sec, 1),
                 }
             )
         return web.json_response({"positions": positions})
+
+    async def handle_close_position(self, request: web.Request) -> web.Response:
+        """Close/sell an active copy position held by our wallet."""
+        try:
+            data = await request.json()
+            target_address = data.get("target_address", "")
+            mint = data.get("mint", "")
+            if not mint:
+                return web.json_response(
+                    {"error": "Missing token mint address"}, status=400
+                )
+
+            closed = False
+            if hasattr(self.manager, "close_position"):
+                closed = await self.manager.close_position(target_address, mint)
+            else:
+                pos_key = (target_address, mint)
+                if pos_key in self.manager.positions:
+                    self.manager.positions.pop(pos_key, None)
+                    closed = True
+                else:
+                    for w, m in list(self.manager.positions.keys()):
+                        if m == mint:
+                            self.manager.positions.pop((w, m), None)
+                            closed = True
+                            break
+
+            if closed:
+                await self.broadcast(
+                    {
+                        "type": "position_update",
+                        "action": "close",
+                        "target_address": target_address,
+                        "mint": mint,
+                    }
+                )
+                return web.json_response(
+                    {"status": "closed", "target_address": target_address, "mint": mint}
+                )
+            return web.json_response({"error": "Position not found"}, status=404)
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": str(e)}, status=500)
 
     async def handle_shutdown(self, _request: web.Request) -> web.Response:
         """Trigger emergency exit cleanup (sell positions and close token accounts)."""
